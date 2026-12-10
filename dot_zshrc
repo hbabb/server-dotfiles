@@ -1,0 +1,507 @@
+export SHELL=/usr/bin/zsh
+
+# If not running interactively, don't do anything
+[[ $- != *i* ]] && return
+
+# =========================================================
+# Environment
+# =========================================================
+
+# =========================================================
+# XDG base directories
+# =========================================================
+export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
+export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+export XDG_STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
+
+# =========================================================
+# Editor
+# =========================================================
+if command -v nvim >/dev/null 2>&1; then
+  export EDITOR="$(command -v nvim)"
+  export VISUAL="$EDITOR"
+elif command -v vi >/dev/null 2>&1; then
+  export EDITOR="vi"
+  export VISUAL="vi"
+fi
+
+export SUDO_EDITOR="$EDITOR"
+
+# =========================================================
+# Pager
+# =========================================================
+export PAGER="less"
+
+export BAT_THEME="${BAT_THEME:-ansi}"
+export MANROFFOPT="${MANROFFOPT:--c}"
+
+if command -v bat >/dev/null 2>&1; then
+  export MANPAGER="sh -c 'col -bx | bat -l man -p'"
+elif command -v batcat >/dev/null 2>&1; then
+  export MANPAGER="batcat -l man -p"
+fi
+
+# =========================================================
+# GPG
+# =========================================================
+if [[ -t 0 ]]; then
+  export GPG_TTY="$(tty)"
+fi
+
+# =========================================================
+# 1Password SSH agent
+# =========================================================
+export SSH_AUTH_SOCK="${SSH_AUTH_SOCK:-$HOME/.1password/agent.sock}"
+
+# =========================================================
+# Path
+# =========================================================
+path=("$HOME/.local/bin" $path)
+typeset -U path PATH
+
+# =========================================================
+# Homebrew
+# =========================================================
+if [[ -x /home/linuxbrew/.linuxbrew/bin/brew ]]; then
+  eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+fi
+
+# =========================================================
+# tuxedo (todo.txt)
+# =========================================================
+export NOTES_DIR="$HOME/Documents/MemoryCore"
+export TODO_DIR="$NOTES_DIR/Operations"
+export TODO_FILE="$TODO_DIR/todo.txt"
+export DONE_FILE="$TODO_DIR/done.txt"
+
+# =========================================================
+# Options
+# =========================================================
+
+# =========================================================
+# History
+# =========================================================
+
+# zsh won't create the folder for the history file, so make it
+# here if it's missing (a new machine won't have it yet)
+[[ -d "$XDG_STATE_HOME/zsh" ]] || mkdir -p "$XDG_STATE_HOME/zsh"
+HISTFILE="$XDG_STATE_HOME/zsh/history"
+HISTSIZE=100000
+SAVEHIST=100000
+
+setopt APPEND_HISTORY
+setopt SHARE_HISTORY
+setopt HIST_IGNORE_DUPS
+setopt HIST_IGNORE_SPACE
+setopt HIST_EXPIRE_DUPS_FIRST
+setopt HIST_FIND_NO_DUPS
+
+# =========================================================
+# Shell behaviour
+# =========================================================
+setopt AUTOCD
+setopt NOBEEP
+setopt NUMERIC_GLOB_SORT  # sort file10 after file9, not after file1
+
+# =========================================================
+# Smart directory navigation & lf
+# =========================================================
+
+if [[ -f ~/.config/lf/icons ]]; then
+  LF_ICONS=$(cat ~/.config/lf/icons | tr '\n' ':')
+  export LF_ICONS
+fi
+
+if command -v zoxide >/dev/null 2>&1; then
+  eval "$(zoxide init zsh)"
+fi
+
+# =========================================================
+# Completion
+# =========================================================
+[[ -d "$XDG_CACHE_HOME/zsh" ]] || mkdir -p "$XDG_CACHE_HOME/zsh"
+autoload -Uz compinit
+compinit -d "$XDG_CACHE_HOME/zsh/zcompdump"
+zstyle ':completion:*' menu select
+zstyle ':completion:*' matcher-list 'm:{a-z}={A-Za-z}'
+
+# zoxide registers its `z` completion only if completion is already
+# set up. It wasn't yet when zoxide started above, so register it here.
+(( $+functions[__zoxide_z_complete] )) && compdef __zoxide_z_complete z
+
+# =========================================================
+# Fuzzy finder
+# =========================================================
+if command -v fzf >/dev/null 2>&1; then
+  source <(fzf --zsh)
+fi
+
+# =========================================================
+# Tool manager
+# =========================================================
+if command -v mise >/dev/null 2>&1; then
+  eval "$(mise activate zsh)"
+fi
+
+# =========================================================
+# Prompt
+# =========================================================
+
+# Prevent Python virtualenv from polluting the prompt
+export VIRTUAL_ENV_DISABLE_PROMPT=1
+
+FUNCNEST=100
+
+if [[ -o interactive ]] && [[ "${TERM:-}" != "dumb" ]] && command -v starship >/dev/null 2>&1; then
+  eval "$(starship init zsh)"
+fi
+
+# =========================================================
+# fzf
+# =========================================================
+if command -v fd >/dev/null 2>&1; then
+  export FZF_DEFAULT_COMMAND='fd --type f --hidden --strip-cwd-prefix'  # strip-cwd-prefix removes the leading ./ from results
+  export FZF_CTRL_T_COMMAND="$FZF_DEFAULT_COMMAND"                      # Ctrl-T uses fd
+fi
+
+# =========================================================
+# UI
+# =========================================================
+export FZF_DEFAULT_OPTS='
+  --height=60%
+  --layout=reverse
+  --border=rounded
+  --prompt=" "
+  --pointer=" "
+  --preview-window=right:65%:wrap:border-left
+'
+
+# =========================================================
+# Preview
+# =========================================================
+if command -v bat >/dev/null 2>&1; then
+  export _FZF_PREVIEW_CMD='bat --color=always --style=plain,numbers --line-range=:500 {}'
+elif command -v batcat >/dev/null 2>&1; then
+  export _FZF_PREVIEW_CMD='batcat --color=always --style=plain,numbers --line-range=:500 {}'
+else
+  export _FZF_PREVIEW_CMD='cat {}'
+fi
+
+export FZF_CTRL_T_OPTS="--preview '$_FZF_PREVIEW_CMD'"
+
+# =========================================================
+# Ctrl+F file picker (excludes hidden files)
+# =========================================================
+_fzf_file_no_hidden() {
+  local cmd
+  local result
+
+  if [[ -n "$FZF_DEFAULT_COMMAND" ]]; then
+    cmd="${FZF_DEFAULT_COMMAND/--hidden /}"
+  else
+    cmd='find . -type f'
+  fi
+
+  result="$(eval "$cmd" | fzf --preview "$_FZF_PREVIEW_CMD")" || return
+  LBUFFER+="$result"
+  zle reset-prompt
+}
+
+zle -N _fzf_file_no_hidden
+
+# =========================================================
+# File system
+# =========================================================
+if command -v eza >/dev/null 2>&1; then
+  # Better ls
+  alias ls='eza -lh --group-directories-first --icons=auto --git'
+  alias ll='eza --icons auto'
+  alias lla='ll -a'
+  alias lsa='ls -a'
+  # Detailed listing including hidden files
+  alias la='eza -lah --icons=auto --git --group-directories-first'
+  alias lt='eza --tree --level=5 --long --icons --git --group-directories-first -I "node_modules"'
+  alias lta='lt -a -I ".git|.jj|node_modules"'
+  # Tree view
+  alias tree='eza --tree --icons=auto'
+
+  # Reuse ls completions for eza (avoids defining a separate completion function)
+  if (( $+functions[compdef] )); then
+    compdef eza=ls
+  fi
+fi
+
+# =========================================================
+# Core utilities
+# =========================================================
+if command -v bat >/dev/null 2>&1; then
+  alias cat='bat'
+elif command -v batcat >/dev/null 2>&1; then
+  alias cat='batcat'
+fi
+
+if command -v rg >/dev/null 2>&1; then
+  alias grep='rg --color=auto'
+fi
+
+if diff --color=auto /dev/null /dev/null >/dev/null 2>&1; then
+  alias diff='diff --color=auto'
+fi
+
+alias df='df -h'
+
+
+# =========================================================
+# Navigation
+# =========================================================
+
+alias -- -='cd -'  # -- prevents - being parsed as a flag; cd - jumps to previous directory
+alias ..='cd ..'
+alias ...='cd ../..'
+alias ....='cd ../../..'
+
+# =========================================================
+# File preview and fuzzy finder
+# =========================================================
+
+ff() {
+  if ! command -v fzf >/dev/null 2>&1; then
+    echo "Error: fzf is not installed" >&2
+    return 127
+  fi
+
+  if command -v bat >/dev/null 2>&1; then
+    fzf --preview 'bat --style=numbers --color=always --line-range :500 {}'
+  elif command -v batcat >/dev/null 2>&1; then
+    fzf --preview 'batcat --style=numbers --color=always --line-range :500 {}'
+  else
+    fzf
+  fi
+}
+
+eff() {
+  local file
+
+  file="$(ff)" || return
+  [[ -n "$file" ]] || return
+
+  "${EDITOR:-nvim}" "$file"
+}
+
+_recent_files() {
+  if find . -type f -printf '' >/dev/null 2>&1; then
+    find . -type f -printf '%T@\t%p\n' | sort -rn | cut -f2-
+  elif command -v stat >/dev/null 2>&1; then
+    case "$(uname -s)" in
+      Darwin|FreeBSD)
+        find . -type f -exec stat -f '%m\t%N' {} + | sort -rn | cut -f2-
+        ;;
+      *)
+        find . -type f -exec stat -c '%Y\t%n' {} + | sort -rn | cut -f2-
+        ;;
+    esac
+  else
+    find . -type f
+  fi
+}
+
+sff() {
+  if [[ $# -eq 0 ]]; then
+    echo "Usage: sff <destination> (e.g. sff host:/tmp/)" >&2
+    return 1
+  fi
+
+  local file
+
+  file="$(_recent_files | ff)" || return
+  [[ -n "$file" ]] || return
+
+  scp "$file" "$1"
+}
+
+lf() { # zsh follow lf navigation
+    local tmp dir
+    tmp=$(mktemp)
+    command lf -last-dir-path="$tmp" "$@"
+    if [ -f "$tmp" ]; then
+        dir=$(cat "$tmp")
+        rm -f "$tmp"
+        [ -d "$dir" ] && [ "$dir" != "$(pwd)" ] && cd "$dir"
+    fi
+}
+
+# =========================================================
+# Smart directory navigation
+# =========================================================
+if command -v zoxide >/dev/null 2>&1; then
+  alias cd='zd'
+
+  zd() {
+    if (( $# == 0 )); then
+      builtin cd ~ || return
+      return
+    fi
+
+    if (( $# == 1 )) && [[ -d "$1" ]]; then
+      builtin cd "$1" || return
+      return
+    fi
+
+    if ! z "$@"; then
+      echo "Error: Directory not found: $*" >&2
+      return 1
+    fi
+
+    printf "󱞩 "
+    pwd
+  }
+fi
+
+# =========================================================
+# Editor
+# =========================================================
+if command -v nvim >/dev/null 2>&1; then
+  alias vim='nvim'
+  alias vi='nvim'
+
+  n() {
+    if [[ $# -eq 0 ]]; then
+      command nvim .
+    else
+      command nvim "$@"
+    fi
+  }
+fi
+
+# =========================================================
+# Tools
+# =========================================================
+if command -v docker >/dev/null 2>&1; then
+  alias d='docker'
+elif command -v podman >/dev/null 2>&1; then
+  alias d='podman'
+fi
+
+if command -v podman >/dev/null 2>&1; then
+  alias p='podman'
+elif command -v docker >/dev/null 2>&1; then
+  alias p='docker'
+fi
+
+if command -v rails >/dev/null 2>&1; then
+  alias r='rails'
+  alias br='bin/rails'
+fi
+
+alias sail='sh $([ -f sail ] && echo sail || echo vendor/bin/sail)'
+
+# Package Install Aliases
+if command -v sfw >/dev/null 2>&1; then
+  alias npm="sfw npm"
+  alias npx="sfw npx"
+  alias pnpm="sfw pnpm"
+  alias pnpx="sfw pnpx"
+  alias yarn="sfw yarn"
+  alias bun="sfw bun"
+  alias bunx="sfw bunx"
+  alias nub="sfw nub"
+  alias nubx="sfw nubx"
+  alias cargo="sfw cargo"
+  alias uv="sfw uv"
+fi
+
+# =========================================================
+# Git
+# =========================================================
+if command -v git >/dev/null 2>&1; then
+  alias g='git'
+
+  alias gs='git status --short --branch'
+  alias ga='git add'
+  alias gaa='git add --all'
+
+  alias gcm='git commit -m'
+  alias gcam='git commit -a -m'
+  alias gcad='git commit -a --amend'
+
+  alias gp='git push'
+  alias gpl='git pull --ff-only'
+
+  alias glog='GIT_PAGER="less -F -X" git log'                                   # -F quit if one screen, -X no clear on exit
+  alias gl='GIT_PAGER="less -F -X" git log --all --decorate --oneline --graph'
+fi
+
+if command -v lazygit >/dev/null 2>&1; then
+  alias lg='lazygit'
+fi
+
+# =========================================================
+# Video
+# =========================================================
+
+alias stream='mpv av://v4l2:/dev/video4 --fullscreen --demuxer-lavf-o=input_format=mjpeg,framerate=30 --profile=low-latency --untimed'
+
+# =========================================================
+# Plugins
+# autosuggestions comes from the Debian package.
+# fast-syntax-highlighting and history-substring-search come
+# from git (updated by `zplugin-update`).
+# =========================================================
+
+ZPLUGINDIR="$HOME/.config/zsh/plugins"
+
+_zplugin_load() {
+  local plugin_path="${ZPLUGINDIR}/${2}"
+  if [[ ! -d "$plugin_path" ]]; then
+    mkdir -p "$ZPLUGINDIR"
+    echo "Installing ${2}..."
+    git clone --depth=1 "https://github.com/${1}/${2}" "$plugin_path" \
+      || { echo "ERROR: failed to install ${2}" >&2; return 1; }
+  fi
+  source "${plugin_path}/${2}.plugin.zsh"
+}
+
+zplugin-update() {
+  local dir
+  for dir in "${ZPLUGINDIR}"/*/; do
+    echo "Updating ${dir:t}..."
+    git -C "$dir" pull --ff-only
+  done
+}
+
+source /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh
+_zplugin_load zdharma-continuum fast-syntax-highlighting
+_zplugin_load zsh-users zsh-history-substring-search
+
+# =========================================================
+# Keybindings
+# =========================================================
+
+# Ctrl+Right -> move forward one word (^[[1;5C is the terminal escape code)
+bindkey '^[[1;5C' forward-word
+
+# Ctrl+Left -> move backward one word (^[[1;5D is the terminal escape code)
+bindkey '^[[1;5D' backward-word
+
+# Ctrl+F -> fzf file picker (no hidden files)
+bindkey '^F' _fzf_file_no_hidden
+
+# Ctrl+\ -> toggle autosuggestions (useful for screen recordings)
+bindkey '^\' autosuggest-toggle
+
+# Alt+Up/Alt+Down -> history search by substring
+# (Up and Ctrl+R go to Atuin, set below)
+bindkey '^[[1;3A' history-substring-search-up
+bindkey '^[[1;3B' history-substring-search-down
+
+# =========================================================
+# Atuin
+# Binds Up and Ctrl+R
+# =========================================================
+
+if command -v atuin >/dev/null 2>&1; then
+  eval "$(atuin init zsh)"
+fi
+_line_cursor() { printf "\e[6 q"; }
+precmd_functions+=(_line_cursor)
